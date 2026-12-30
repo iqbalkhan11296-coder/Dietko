@@ -92,6 +92,12 @@ td small{display:block;color:var(--mute)}
 .heads{max-width:420px;margin-top:18px}
 #printl{margin-top:12px}
 @media print{header,#range,#addexp,#eerr,#exptotal,#toast,#splash,#printl,.noprint,#expenses h1{display:none!important}main{padding:0}.ledger table{min-width:0;font-size:11px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{margin:10mm}}
+#billlist tbody tr{cursor:pointer}#billlist tbody tr:hover{background:var(--gl)}
+#bd{border:0;border-radius:14px;padding:18px;margin:auto;width:min(460px,94vw);max-height:90vh;box-shadow:0 12px 50px #0004}
+#bd::backdrop{background:#0006}
+.line{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums;padding:2px 0}
+.line.big{font-size:19px;font-weight:800;color:var(--gd);border-top:2px solid var(--line);margin-top:6px;padding-top:8px}
+#bdbody table{margin:10px 0}#bdclose{display:block;margin:14px 0 0 auto}
 </style>
 </head>
 <body>
@@ -152,6 +158,7 @@ td small{display:block;color:var(--mute)}
     <div id="menulist"></div>
   </section>
 </div></main>
+<dialog id="bd" aria-labelledby="bdtitle"><div id="bdbody"></div><button type="button" id="bdclose">Close</button></dialog>
 <div id="toast" role="status"><span></span><button type="button" hidden>Undo</button></div>
 
 <script>
@@ -211,7 +218,7 @@ function drawSales(){
   $('#sold').innerHTML=list.length?`<table><thead><tr><th>Item</th><th>Category</th><th class="amt">Quantity</th><th class="amt">Amount before discount</th></tr></thead><tbody>${list.map(x=>`<tr><td>${esc(x.name)}<div class="bar" style="width:${x.qty/top*100}%"></div></td><td>${esc(x.cat)}</td><td class="amt">${x.qty}</td><td class="amt">${rs(x.amt)}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">No items sold in these dates</p>';
 }
 function drawBills(){
-  $('#billlist').innerHTML=bills.length?`<table><thead><tr><th>Bill</th><th>Date</th><th>Items</th><th>Payment</th><th class="amt">Total</th><th>Actions</th></tr></thead><tbody>${bills.map(b=>`<tr class="${b.cancelled?'void':''}"><td>${b.bill_no}</td><td>${nice(b.day)}<small>${new Date(b.billed_at).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}${b.customer?' · '+esc(b.customer):''}</small></td><td>${sum(b.bill_items,l=>l.qty)}<small>${b.bill_items.map(l=>`${l.qty} × ${esc(l.name)}`).join(', ')}</small></td><td>${esc(b.payment)}</td><td class="amt">${rs(b.total)}</td><td><button class="link ${b.cancelled?'':'danger'}" data-c="${esc(b.id)}">${b.cancelled?'Restore':'Cancel bill'}</button></td></tr>`).join('')}</tbody></table>`:'<p class="empty">No bills in these dates</p>';
+  $('#billlist').innerHTML=bills.length?`<table><thead><tr><th>Bill</th><th>Date</th><th>Items</th><th>Payment</th><th class="amt">Total</th><th>Actions</th></tr></thead><tbody>${bills.map(b=>`<tr class="${b.cancelled?'void':''}"><td><button type="button" class="link" data-v="${esc(b.id)}" aria-label="View bill ${b.bill_no}">${b.bill_no}</button></td><td>${nice(b.day)}<small>${new Date(b.billed_at).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}${b.customer?' · '+esc(b.customer):''}</small></td><td>${sum(b.bill_items,l=>l.qty)}</td><td>${esc(b.payment)}</td><td class="amt">${rs(b.total)}</td><td><button class="link ${b.cancelled?'':'danger'}" data-c="${esc(b.id)}">${b.cancelled?'Restore':'Cancel bill'}</button></td></tr>`).join('')}</tbody></table>`:'<p class="empty">No bills in these dates</p>';
 }
 function drawExpenses(){
   const from=$('#from').value,to=$('#to').value,total=sum(expenses,e=>+e.amount);
@@ -250,7 +257,18 @@ $('#addexp').onsubmit=async e=>{e.preventDefault();clearErr();const day=$('#ed')
   const shown=day>=$('#from').value&&day<=$('#to').value;
   if(await write('expenses','POST',{day,category:$('#ec').value,note:$('#en').value.trim()||null,amount},shown?'Expense added':`Expense added for ${nice(day)}, outside the dates shown`)){$('#en').value=$('#ea').value='';$('#ea').focus()}};
 $('#explist').onclick=e=>{const id=e.target.dataset.x;if(!id)return;const row=expenses.find(x=>x.id===id);write('expenses?id=eq.'+id,'DELETE',null,'Expense deleted',()=>write('expenses','POST',row,'Expense restored'))};
-$('#billlist').onclick=e=>{const id=e.target.dataset.c;if(!id)return;const b=bills.find(x=>x.id===id),to=!b.cancelled,set=v=>write('bills?id=eq.'+encodeURIComponent(id),'PATCH',{cancelled:v},`Bill ${b.bill_no} ${v?'cancelled':'restored'}`,()=>set(!v));set(to)};
+function showBill(b){
+  const line=(k,v,c='')=>`<div class="line ${c}"><span>${k}</span><span>${v}</span></div>`;
+  $('#bdbody').innerHTML=`<h2 id="bdtitle">Bill ${b.bill_no}${b.cancelled?' (cancelled)':''}</h2>`
+  +line('Date and time',new Date(b.billed_at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}))
+  +line('Payment',esc(b.payment))+(b.order_type?line('Order type',esc(b.order_type)):'')+(b.customer?line('Customer',esc(b.customer)):'')+(b.phone?line('Phone',esc(b.phone)):'')
+  +`<table><thead><tr><th>Item</th><th class="amt">Price</th><th class="amt">Qty</th><th class="amt">Amount</th></tr></thead><tbody>${b.bill_items.map(l=>`<tr><td>${esc(l.name)}</td><td class="amt">${rs(l.price)}</td><td class="amt">${l.qty}</td><td class="amt">${rs(l.price*l.qty)}</td></tr>`).join('')}</tbody></table>`
+  +line('Subtotal',rs(b.subtotal))+(+b.discount?line('Discount','−'+rs(b.discount)):'')+(+b.tax?line(`GST ${+b.gst_rate}%`,rs(b.tax)):'')+(+b.round_off?line('Round off',rs(b.round_off)):'')+line('Total',rs(b.total),'big');
+  $('#bd').showModal();
+}
+$('#bdclose').onclick=()=>$('#bd').close();
+$('#bd').onclick=e=>{if(e.target===e.currentTarget)e.currentTarget.close()};
+$('#billlist').onclick=e=>{const id=e.target.dataset.c;if(!id){const row=e.target.closest('tbody tr'),v=row?.querySelector('[data-v]');if(v)showBill(bills.find(x=>x.id===v.dataset.v));return}const b=bills.find(x=>x.id===id),to=!b.cancelled,set=v=>write('bills?id=eq.'+encodeURIComponent(id),'PATCH',{cancelled:v},`Bill ${b.bill_no} ${v?'cancelled':'restored'}`,()=>set(!v));set(to)};
 
 function stopEdit(){editing=null;$('#in').value=$('#ip').value='';$('#isave').textContent='Add item';$('#icancel').hidden=true}
 $('#addcat').onsubmit=async e=>{e.preventDefault();clearErr();const name=$('#nc').value.trim();if(!name)return fail('#merr',$('#nc'),'Enter a category name');if(await write('categories','POST',{name},'Category added'))$('#nc').value=''};
