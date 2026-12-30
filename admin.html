@@ -78,6 +78,20 @@ td small{display:block;color:var(--mute)}
 @keyframes beat{50%{transform:scale(1.1)}}
 @keyframes grow{from{transform:scaleY(0)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.gauge .fill{stroke-dashoffset:0}}
+.ledger{border:2px solid var(--gd);border-radius:6px;margin-top:10px;background:#fff}
+.ledger .title{text-align:center;padding:10px;border-bottom:3px double var(--gd);font-family:Georgia,"Times New Roman",serif}
+.ledger .title b{display:block;font-size:19px;color:var(--gd)}
+.ledger table{margin:0;min-width:640px;font-variant-numeric:tabular-nums}
+.ledger th{background:var(--gl);color:var(--ink);border-bottom:2px solid var(--gd)}
+.ledger th,.ledger td{border-right:1px solid #e7a9a4;border-bottom:1px solid #c5d9ee;padding:8px 10px}
+.ledger tr>:last-child{border-right:0}
+.ledger .date{white-space:nowrap;border-right:3px double #d9635b}
+.ledger .fw td{font-style:italic;background:#fafcf8}
+.ledger tfoot td{font-weight:800;border-top:2px solid var(--gd)}
+.ledger tfoot .amt{border-bottom:4px double var(--ink)}
+.heads{max-width:420px;margin-top:18px}
+#printl{margin-top:12px}
+@media print{header,#range,#addexp,#eerr,#exptotal,#toast,#splash,#printl,.noprint,#expenses h1{display:none!important}main{padding:0}.ledger table{min-width:0;font-size:11px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}@page{margin:10mm}}
 </style>
 </head>
 <body>
@@ -122,7 +136,8 @@ td small{display:block;color:var(--mute)}
       <button class="primary">Add expense</button>
     </form>
     <p class="err" id="eerr" role="alert"></p>
-    <div class="tablebox" id="explist"></div>
+    <div id="explist"></div>
+    <button type="button" id="printl">Print ledger</button>
   </section>
   <section id="menu" class="view"><h1>Menu</h1>
     <form id="addcat" class="formrow" novalidate><div><label for="nc">New category</label><input id="nc"></div><button>Add category</button></form>
@@ -169,14 +184,16 @@ function endSplash(){if(splash.classList.contains('out'))return;splash.classList
 $('#skip').onclick=endSplash;setTimeout(endSplash,matchMedia('(prefers-reduced-motion:reduce)').matches?800:3300);
 
 function state(msg,retry){const s=$('#state');s.hidden=!msg;s.innerHTML=msg?esc(msg)+(retry?'<br><button type="button">Try again</button>':''):'';if(retry)s.querySelector('button').onclick=load}
+const fyStart=d=>`${+d.slice(0,4)-(+d.slice(5,7)<4?1:0)}-04-01`;
+let forward=0;
 async function load(quiet){
   const n=++seq,from=$('#from').value,to=$('#to').value;
   if(!from||!to||from>to){loaded=false;draw();state('Choose a From date that is on or before the To date');return}
   if(quiet!==true){loaded=false;draw();state('Loading…')}
   const r=`day=gte.${from}&day=lte.${to}`;
   try{
-    const got=await Promise.all([sb.all('bills',`select=*,bill_items(name,category,price,qty)&${r}&order=billed_at.desc,id`),sb.all('expenses',`select=*&${r}&order=day.desc,created_at.desc,id`),sb.all('categories','select=id,name&order=created_at,id'),sb.all('menu_items','select=*&order=created_at,id')]);
-    if(n!==seq)return;[bills,expenses,cats,items]=got;loaded=true;state('');draw();
+    const got=await Promise.all([sb.all('bills',`select=*,bill_items(name,category,price,qty)&${r}&order=billed_at.desc,id`),sb.all('expenses',`select=*&${r}&order=day.desc,created_at.desc,id`),sb.all('categories','select=id,name&order=created_at,id'),sb.all('menu_items','select=*&order=created_at,id'),sb.all('expenses',`select=amount,day&day=gte.${fyStart(from)}&day=lt.${from}&order=day,id`)]);
+    if(n!==seq)return;let before;[bills,expenses,cats,items,before]=got;forward=sum(before,e=>+e.amount);loaded=true;state('');draw();
   }catch(e){if(n===seq)state(e.offline?'Cannot reach the database. Check the internet':'Could not load: '+e.message,true)}
 }
 function draw(){
@@ -197,9 +214,18 @@ function drawBills(){
   $('#billlist').innerHTML=bills.length?`<table><thead><tr><th>Bill</th><th>Date</th><th>Items</th><th>Payment</th><th class="amt">Total</th><th>Actions</th></tr></thead><tbody>${bills.map(b=>`<tr class="${b.cancelled?'void':''}"><td>${b.bill_no}</td><td>${nice(b.day)}<small>${new Date(b.billed_at).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}${b.customer?' · '+esc(b.customer):''}</small></td><td>${sum(b.bill_items,l=>l.qty)}<small>${b.bill_items.map(l=>`${l.qty} × ${esc(l.name)}`).join(', ')}</small></td><td>${esc(b.payment)}</td><td class="amt">${rs(b.total)}</td><td><button class="link ${b.cancelled?'':'danger'}" data-c="${esc(b.id)}">${b.cancelled?'Restore':'Cancel bill'}</button></td></tr>`).join('')}</tbody></table>`:'<p class="empty">No bills in these dates</p>';
 }
 function drawExpenses(){
-  const total=sum(expenses,e=>+e.amount);
-  $('#exptotal').innerHTML=kpis([['Total expense',rs(total)],['Entries',expenses.length]]);
-  $('#explist').innerHTML=expenses.length?`<table><thead><tr><th>Date</th><th>Category</th><th>Note</th><th class="amt">Amount</th><th>Actions</th></tr></thead><tbody>${expenses.map(e=>`<tr><td>${nice(e.day)}</td><td>${esc(e.category)}</td><td>${esc(e.note||'–')}</td><td class="amt">${rs(e.amount)}</td><td><button class="link danger" data-x="${e.id}">Delete</button></td></tr>`).join('')}</tbody></table>`:'<p class="empty">No expenses in these dates</p>';
+  const from=$('#from').value,to=$('#to').value,total=sum(expenses,e=>+e.amount);
+  const rows=[...expenses].sort((a,b)=>a.day.localeCompare(b.day)||String(a.created_at||'').localeCompare(String(b.created_at||'')));
+  const money=n=>Number(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+  $('#exptotal').innerHTML=kpis([['Total expense',rs(total)],['Entries',rows.length]]);
+  let run=forward;const heads={};
+  const body=rows.map((e,n)=>{run+=+e.amount;heads[e.category]=(heads[e.category]||0)+ +e.amount;
+    return`<tr><td class="date">${nice(e.day)}</td><td>${n+1}</td><td>${esc(e.category)}${e.note?`<small>${esc(e.note)}</small>`:''}</td><td class="amt">${money(e.amount)}</td><td class="amt">${money(run)}</td><td class="noprint"><button class="link danger" data-x="${esc(e.id)}">Delete</button></td></tr>`}).join('');
+  $('#explist').innerHTML=`<div class="ledger"><div class="title"><b>diete കോ · Expense ledger</b>${nice(from)} to ${nice(to)}</div><div class="tablebox"><table>
+  <thead><tr><th class="date">Date</th><th>No.</th><th>Particulars</th><th class="amt">Debit (₹)</th><th class="amt">Balance (₹)</th><th class="noprint">Actions</th></tr></thead>
+  <tbody><tr class="fw"><td class="date">${nice(from)}</td><td></td><td>Balance brought forward<small>Since ${nice(fyStart(from))}</small></td><td class="amt"></td><td class="amt">${money(forward)}</td><td class="noprint"></td></tr>${body||'<tr><td class="date"></td><td></td><td>No entries in these dates</td><td></td><td></td><td class="noprint"></td></tr>'}</tbody>
+  <tfoot><tr><td class="date">${nice(to)}</td><td></td><td>Total and closing balance</td><td class="amt">${money(total)}</td><td class="amt">${money(run)}</td><td class="noprint"></td></tr></tfoot></table></div></div>`
+  +(rows.length?`<div class="heads"><h2>Total by category</h2><table>${Object.entries(heads).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="amt">${money(v)}</td></tr>`).join('')}</table></div>`:'');
 }
 function drawMenu(){
   const keep=$('#ic').value;
@@ -242,6 +268,7 @@ $('#menulist').onclick=e=>{const t=e.target.dataset,q=encodeURIComponent;
 function setRange(r){const now=new Date(),from=r==='m'?new Date(now.getFullYear(),now.getMonth(),1):new Date(now-r*864e5);$('#from').value=iso(from);$('#to').value=iso(now);$$('[data-r]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===String(r)))}
 $$('[data-r]').forEach(b=>b.onclick=()=>{setRange(b.dataset.r);load()});
 ['#from','#to'].forEach(s=>$(s).onchange=()=>{$$('[data-r]').forEach(b=>b.setAttribute('aria-pressed','false'));load()});
+$('#printl').onclick=()=>window.print();
 $('#reload').onclick=()=>load();
 $$('nav button').forEach(b=>b.onclick=()=>{view=b.dataset.v;$$('nav button').forEach(x=>x===b?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));clearErr();draw()});
 setRange('0');$('#ed').value=iso(new Date());
